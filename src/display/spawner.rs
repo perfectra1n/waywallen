@@ -255,6 +255,8 @@ pub async fn run_backend(
     def: DisplayDef,
     socket: PathBuf,
     mut shutdown_rx: watch::Receiver<bool>,
+    settings: std::sync::Arc<crate::settings::SettingsStore>,
+    mut events_rx: tokio::sync::broadcast::Receiver<crate::events::GlobalEvent>,
 ) -> anyhow::Result<()> {
     if !matches!(def.spawn, SpawnMode::Daemon) {
         anyhow::bail!(
@@ -282,8 +284,18 @@ pub async fn run_backend(
             socket.display()
         );
 
+        // The layer-shell (wlroots) can present the producer dma-buf directly
+        // instead of via the Vulkan relay. Opt-in setting; fixes a black
+        // wallpaper on GPUs where the relay's Vulkan-written shadow is
+        // invisible to the compositor (NVIDIA Blackwell / open 570).
+        let spawned_direct =
+            def.name == "layer-shell" && settings.snapshot().global.display_backend_direct_import;
+
         let mut cmd = Command::new(&def.bin);
         cmd.arg("--socket").arg(&socket);
+        if spawned_direct {
+            cmd.arg("--direct-import");
+        }
         for extra in &def.extra_args {
             cmd.arg(extra);
         }
@@ -328,31 +340,62 @@ pub async fn run_backend(
         log::info!("display backend '{}' pid={:?}", def.name, pid);
 
         // Reset backoff on a successful spawn; re-apply it if the child
-        // dies immediately (caught via the loop below).
-        let status = tokio::select! {
-            biased;
-            _ = wait_shutdown(&mut shutdown_rx) => {
-                log::info!("shutdown: stopping display backend '{}' (pid={pid:?})", def.name);
-                // Send SIGKILL, then wait up to 2s so we leave no zombie.
-                // If the child ignores or is stuck in uninterruptible
-                let _ = child.start_kill();
-                match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
-                    Ok(Ok(st)) => log::info!(
-                        "display backend '{}' exited after shutdown: {st:?}",
-                        def.name
-                    ),
-                    Ok(Err(e)) => log::warn!(
-                        "display backend '{}' wait after shutdown failed: {e}",
-                        def.name
-                    ),
-                    Err(_) => log::warn!(
-                        "display backend '{}' did not exit within 2s of shutdown",
-                        def.name
-                    ),
+        // dies immediately (caught via the loop below). The inner loop also
+        // watches SettingsChanged so toggling `direct_import` restarts the
+        // layer-shell live (kill the child → respawn with the new flag).
+        enum WaitOutcome {
+            Exited(std::io::Result<std::process::ExitStatus>),
+            Restart,
+        }
+        let outcome = loop {
+            tokio::select! {
+                biased;
+                _ = wait_shutdown(&mut shutdown_rx) => {
+                    log::info!("shutdown: stopping display backend '{}' (pid={pid:?})", def.name);
+                    // Send SIGKILL, then wait up to 2s so we leave no zombie.
+                    let _ = child.start_kill();
+                    match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
+                        Ok(Ok(st)) => log::info!(
+                            "display backend '{}' exited after shutdown: {st:?}",
+                            def.name
+                        ),
+                        Ok(Err(e)) => log::warn!(
+                            "display backend '{}' wait after shutdown failed: {e}",
+                            def.name
+                        ),
+                        Err(_) => log::warn!(
+                            "display backend '{}' did not exit within 2s of shutdown",
+                            def.name
+                        ),
+                    }
+                    return Ok(());
                 }
-                return Ok(());
+                res = child.wait() => break WaitOutcome::Exited(res),
+                evt = events_rx.recv() => {
+                    if let Ok(crate::events::GlobalEvent::SettingsChanged) = evt {
+                        let now = def.name == "layer-shell"
+                            && settings.snapshot().global.display_backend_direct_import;
+                        if now != spawned_direct {
+                            log::info!(
+                                "display backend '{}': direct-import {spawned_direct} -> {now}; restarting",
+                                def.name
+                            );
+                            let _ = child.start_kill();
+                            let _ = child.wait().await;
+                            break WaitOutcome::Restart;
+                        }
+                    }
+                    // Irrelevant event (or no change): keep waiting.
+                }
             }
-            res = child.wait() => res,
+        };
+
+        let status = match outcome {
+            WaitOutcome::Restart => {
+                delay = RESTART_INITIAL;
+                continue;
+            }
+            WaitOutcome::Exited(res) => res,
         };
 
         match status {

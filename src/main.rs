@@ -440,11 +440,13 @@ async fn async_main() -> anyhow::Result<()> {
         let sock_path = display_sock_path.clone();
         let shutdown_rx = state.shutdown_subscribe();
         let name = def.name.clone();
+        let settings = state.settings.clone();
+        let events_rx = state.events.subscribe();
         state.tasks.spawn_async(
             tasks::TaskKind::Service,
             format!("display/backend/{name}"),
             async move {
-                display::spawner::run_backend(def, sock_path, shutdown_rx)
+                display::spawner::run_backend(def, sock_path, shutdown_rx, settings, events_rx)
                     .await
                     .map_err(|e| anyhow::anyhow!("display backend supervisor exited: {e}"))
             },

@@ -199,6 +199,14 @@ pub struct GlobalSettings {
 
     #[serde(default)]
     pub auto_attach_playlist_id: Option<i64>,
+
+    /// Wlroots/layer-shell only: present the producer dma-buf directly instead
+    /// of going through the Vulkan DMABUF_RELAY. Fixes a black wallpaper on
+    /// GPUs where a Vulkan-written shared dma-buf is invisible to the
+    /// compositor (NVIDIA Blackwell / open 570). Passed to the layer-shell as
+    /// `--direct-import`. Default off (the relay also feeds GNOME/KDE).
+    #[serde(default)]
+    pub display_backend_direct_import: bool,
 }
 
 impl Default for GlobalSettings {
@@ -216,6 +224,7 @@ impl Default for GlobalSettings {
             wallpaper_filter_tags: Vec::new(),
             wallpaper_skip_content_ratings: Vec::new(),
             auto_attach_playlist_id: None,
+            display_backend_direct_import: false,
         }
     }
 }

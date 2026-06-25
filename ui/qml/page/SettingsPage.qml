@@ -171,7 +171,8 @@ MD.Page {
             autoReplay: root._normalizedAutoReplay(g.autoReplay || ({})),
             queueMode: g.queueMode ?? "sequential",
             rotationSecs: Number(g.rotationSecs ?? 0),
-            audioFadeMs: Number(g.audioFadeMs ?? 500)
+            audioFadeMs: Number(g.audioFadeMs ?? 500),
+            displayBackendDirectImport: !!(g.displayBackendDirectImport ?? false)
         });
     }
 
@@ -410,6 +411,45 @@ MD.Page {
                         text: qsTr("s")
                         typescale: MD.Token.typescale.body_medium
                         color: MD.Token.color.on_surface_variant
+                    }
+                }
+            }
+
+            SettingHeader { text: qsTr("Display") }
+
+            SettingItem {
+                first: true
+                last: true
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        FieldLabel { text: qsTr("Direct dma-buf import") }
+
+                        MD.Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: qsTr("Hand the wallpaper buffer straight to the compositor instead of the Vulkan relay. Fixes a black wallpaper on some NVIDIA GPUs.")
+                            typescale: MD.Token.typescale.body_small
+                            color: MD.Token.color.on_surface_variant
+                        }
+                    }
+
+                    MD.Switch {
+                        id: m_direct_import
+                        onToggled: root._mut(g => {
+                            g.displayBackendDirectImport = checked;
+                        })
+                    }
+                    Binding {
+                        target: m_direct_import
+                        property: "checked"
+                        value: !!(root._currentGlobal()?.displayBackendDirectImport ?? false)
                     }
                 }
             }

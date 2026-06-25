@@ -973,6 +973,9 @@ message GlobalSettings {
 
   // Fade duration used for both mute and unmute control messages.
   uint32 audio_fade_ms = 17;
+  // Wlroots/layer-shell: present the producer dma-buf directly instead of the
+  // Vulkan relay (fixes a black wallpaper on some NVIDIA GPUs).
+  bool display_backend_direct_import = 18;
 }
 
 enum AutoAction {
